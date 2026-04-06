@@ -1,0 +1,63 @@
+# ------------------------------
+# IDE and OS
+# ------------------------------
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ------------------------------
+# Android / Gradle
+# ------------------------------
+.gradle/
+.gradle-user-home/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# ------------------------------
+# Python
+# ------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# ------------------------------
+# Node / frontend
+# ------------------------------
+node_modules/
+dist/
+coverage/
+
+# ------------------------------
+# Android build artifacts
+# ------------------------------
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# ------------------------------
+# Keys / signing
+# ------------------------------
+*.jks
+*.keystore
+
+# ------------------------------
+# Executables and binary outputs
+# ------------------------------
+*.exe
+*.dll
+*.so
+*.dylib
+*.bin
+*.out
+*.obj
+*.o
+*.a
+*.lib
+*.msi
