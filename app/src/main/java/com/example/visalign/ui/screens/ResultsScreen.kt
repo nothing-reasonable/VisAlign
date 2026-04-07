@@ -83,8 +83,9 @@ private const val DEFAULT_INITIAL_VIEW_ZOOM = 1.8f
  * @param processedClouds     Actual processed point clouds from the ViewModel
  *                            (empty list = still using placeholder).
  * @param canonicalizingIndices Set of cloud indices currently being canonicalized.
- * @param onCanonicalize      Called with the rotation-applied points and the cloud
- *                            index when the user taps "Canonicalize".
+ * @param onCanonicalize      Called with rotation-applied points, the applied view
+ *                            rotation matrix, and the cloud index when the user
+ *                            taps "Canonicalize".
  * @param onCanonicalizeAll   Called when the user taps "Canonicalize All" in batch mode.
  * @param onBack              Navigate back to the upload screen.
  */
@@ -96,7 +97,7 @@ fun ResultsScreenContent(
     processedClouds: List<ProcessedPointCloud> = emptyList(),
     pointRadius: Float = 3f,
     canonicalizingIndices: Set<Int> = emptySet(),
-    onCanonicalize: (rotatedPoints: List<Point3D>, cloudIndex: Int) -> Unit = { _, _ -> },
+    onCanonicalize: (rotatedPoints: List<Point3D>, inputRotation: FloatArray, cloudIndex: Int) -> Unit = { _, _, _ -> },
     onCanonicalizeAll: () -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -163,7 +164,7 @@ fun ResultsScreenContent(
                 cloud            = cloud,
                 pointRadius      = pointRadius,
                 isCanonicalizing = 0 in canonicalizingIndices,
-                onCanonicalize   = { pts -> onCanonicalize(pts, 0) },
+                onCanonicalize   = { pts, viewR -> onCanonicalize(pts, viewR, 0) },
                 modifier         = Modifier.weight(0.65f)
             )
             MetadataPanelContentArea(
@@ -184,7 +185,7 @@ private fun SingularResultContent(
     cloud: ProcessedPointCloud?,
     pointRadius: Float = 3f,
     isCanonicalizing: Boolean = false,
-    onCanonicalize: (List<Point3D>) -> Unit = {},
+    onCanonicalize: (List<Point3D>, FloatArray) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     // Hoisted rotation state for the input cloud — read when user taps Canonicalize
@@ -215,7 +216,8 @@ private fun SingularResultContent(
             isCanonicalizing = isCanonicalizing,
             onClick          = {
                 if (cloud != null) {
-                    onCanonicalize(applyViewRotation(cloud.points, inputRotX, inputRotY))
+                    val (rotatedPoints, viewR) = applyViewRotation(cloud.points, inputRotX, inputRotY)
+                    onCanonicalize(rotatedPoints, viewR)
                 }
             }
         )
@@ -311,24 +313,56 @@ private fun CanonicalizeButtonRow(
 }
 
 /**
- * Apply the renderer's Y-then-X rotation to [points] so the model receives the
- * same orientation the user sees on screen.
+ * Apply the renderer's Y-then-X rotation to [points] and return both the rotated
+ * points and the applied row-major 3×3 matrix.
  */
-private fun applyViewRotation(points: List<Point3D>, rotXDeg: Float, rotYDeg: Float): List<Point3D> {
+private fun applyViewRotation(points: List<Point3D>, rotXDeg: Float, rotYDeg: Float): Pair<List<Point3D>, FloatArray> {
+    val viewR = viewRotationMatrix(rotXDeg, rotYDeg)
+    return applyRightRotation(points, viewR) to viewR
+}
+
+private fun viewRotationMatrix(rotXDeg: Float, rotYDeg: Float): FloatArray {
     val radX = Math.toRadians(rotXDeg.toDouble()).toFloat()
     val radY = Math.toRadians(rotYDeg.toDouble()).toFloat()
     val cosX = cos(radX); val sinX = sin(radX)
     val cosY = cos(radY); val sinY = sin(radY)
+
+    // Row-vector convention, right multiplication: first Y, then X.
+    val ry = floatArrayOf(
+        cosY, 0f, sinY,
+        0f,   1f, 0f,
+        -sinY, 0f, cosY
+    )
+    val rx = floatArrayOf(
+        1f, 0f, 0f,
+        0f, cosX, sinX,
+        0f, -sinX, cosX
+    )
+    return multiply3x3(ry, rx)
+}
+
+private fun applyRightRotation(points: List<Point3D>, r: FloatArray): List<Point3D> {
     return points.map { p ->
-        // Rotate around Y
-        val x1 = p.x * cosY - p.z * sinY
-        val z1 = p.x * sinY + p.z * cosY
-        val y1 = p.y
-        // Rotate around X
-        val y2 = y1 * cosX - z1 * sinX
-        val z2 = y1 * sinX + z1 * cosX
-        Point3D(x1, y2, z2)
+        Point3D(
+            p.x * r[0] + p.y * r[3] + p.z * r[6],
+            p.x * r[1] + p.y * r[4] + p.z * r[7],
+            p.x * r[2] + p.y * r[5] + p.z * r[8]
+        )
     }
+}
+
+private fun multiply3x3(a: FloatArray, b: FloatArray): FloatArray {
+    val out = FloatArray(9)
+    for (row in 0..2) {
+        for (col in 0..2) {
+            var acc = 0f
+            for (k in 0..2) {
+                acc += a[row * 3 + k] * b[k * 3 + col]
+            }
+            out[row * 3 + col] = acc
+        }
+    }
+    return out
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -341,7 +375,7 @@ fun BatchResultsContent(
     processedClouds: List<ProcessedPointCloud> = emptyList(),
     pointRadius: Float = 3f,
     canonicalizingIndices: Set<Int> = emptySet(),
-    onCanonicalize: (rotatedPoints: List<Point3D>, cloudIndex: Int) -> Unit = { _, _ -> },
+    onCanonicalize: (rotatedPoints: List<Point3D>, inputRotation: FloatArray, cloudIndex: Int) -> Unit = { _, _, _ -> },
     onCanonicalizeAll: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -406,7 +440,7 @@ fun BatchResultsContent(
                     cloud            = cloudByName[name],
                     pointRadius      = pointRadius,
                     isCanonicalizing = idx in canonicalizingIndices,
-                    onCanonicalize   = { pts -> onCanonicalize(pts, idx) }
+                    onCanonicalize   = { pts, viewR -> onCanonicalize(pts, viewR, idx) }
                 )
             }
         }
@@ -419,7 +453,7 @@ fun BatchResultCardContent(
     cloud: ProcessedPointCloud? = null,
     pointRadius: Float = 3f,
     isCanonicalizing: Boolean = false,
-    onCanonicalize: (List<Point3D>) -> Unit = {}
+    onCanonicalize: (List<Point3D>, FloatArray) -> Unit = { _, _ -> }
 ) {
     // Snapshot the current rotation when user taps Canonicalize
     var inputRotX by remember { mutableFloatStateOf(-20f) }
@@ -487,7 +521,8 @@ fun BatchResultCardContent(
             isCanonicalizing = isCanonicalizing,
             onClick          = {
                 if (cloud != null) {
-                    onCanonicalize(applyViewRotation(cloud.points, inputRotX, inputRotY))
+                    val (rotatedPoints, viewR) = applyViewRotation(cloud.points, inputRotX, inputRotY)
+                    onCanonicalize(rotatedPoints, viewR)
                 }
             }
         )

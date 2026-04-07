@@ -41,6 +41,8 @@ data class ParsedMesh(
  *                               random re-rotations of this cloud.
  * @property consistencyDeg      Batch-level orientation consistency (degrees)
  *                               across canonicalized clouds in the current run.
+ * @property inputRotation       Optional row-major 3×3 rotation matrix applied
+ *                               to [points] before inference (UI/view rotation).
  * @property sourceFileName      Display name of the input file.
  * @property pointCount          Number of points in [points].
  */
@@ -51,7 +53,8 @@ data class ProcessedPointCloud(
     val canonicalizedPoints: List<Point3D>? = null,
     val predictedRotation: FloatArray? = null,
     val stabilityDeg: Float? = null,
-    val consistencyDeg: Float? = null
+    val consistencyDeg: Float? = null,
+    val inputRotation: FloatArray? = null
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

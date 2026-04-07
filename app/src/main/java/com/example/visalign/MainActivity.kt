@@ -153,7 +153,9 @@ fun MainScreenContent(
                         processedClouds       = processedClouds,
                         pointRadius           = settings.pointRadius,
                         canonicalizingIndices = canonicalizingIndices,
-                        onCanonicalize        = { rotatedPoints, idx -> viewModel.canonicalize(rotatedPoints, idx) },
+                        onCanonicalize        = { rotatedPoints, inputRotation, idx ->
+                            viewModel.canonicalize(rotatedPoints, idx, inputRotation)
+                        },
                         onCanonicalizeAll     = { viewModel.canonicalizeAll() },
                         onBack                = {
                             viewModel.reset()

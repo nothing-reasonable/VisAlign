@@ -97,7 +97,11 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
      *
      * The model is loaded/ensured before inference.
      */
-    fun canonicalize(rotatedPoints: List<Point3D>, cloudIndex: Int = 0) {
+    fun canonicalize(
+        rotatedPoints: List<Point3D>,
+        cloudIndex: Int = 0,
+        inputRotation: FloatArray? = null
+    ) {
         if (_state.value !is ProcessingState.Success) return
         _canonicalizingIndices.value = _canonicalizingIndices.value + cloudIndex
         viewModelScope.launch {
@@ -122,7 +126,8 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
                         updatedClouds[cloudIndex].copy(
                             canonicalizedPoints = canonicalized,
                             predictedRotation   = rotation,
-                            stabilityDeg        = stabilityDeg
+                            stabilityDeg        = stabilityDeg,
+                            inputRotation       = inputRotation?.takeIf { it.size >= 9 }?.copyOf()
                         )
                 }
                 _state.value = ProcessingState.Success(withConsistencyMetric(updatedClouds))
@@ -184,8 +189,11 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
     ): Float? = withContext(Dispatchers.Default) {
         if (basePoints.isEmpty() || baseRotation == null || baseRotation.size < 9) return@withContext null
 
-        val netQuats = mutableListOf<FloatArray>()
-        netQuats += matrixToQuaternion(transpose3x3(baseRotation))
+        val netRotations = mutableListOf<FloatArray>()
+        // For stability, we compute net rotation: randomR * (predR)^T
+        // which should ideally be identity for a stable canonicalization
+        val baseRT = transpose3x3(baseRotation)
+        netRotations += baseRT
 
         repeat(samples.coerceAtLeast(1)) {
             val randomR = randomRotationMatrix()
@@ -196,16 +204,19 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
                 null
             }
             if (predR != null && predR.size >= 9) {
+                // Net rotation: randomR * (predR)^T
                 val net = multiply3x3(randomR, transpose3x3(predR))
-                netQuats += matrixToQuaternion(net)
+                netRotations += net
             }
         }
 
-        if (netQuats.size < 2) return@withContext null
-        val mean = averageQuaternion(netQuats)
-        val rmsRad = sqrt(netQuats.map {
-            val a = quaternionDistanceRad(it, mean)
-            a * a
+        if (netRotations.size < 2) return@withContext null
+        // Use chordal L2 mean instead of quaternion averaging
+        val mean = chordalL2Mean(netRotations)
+        // Compute rotation angles instead of quaternion distance
+        val rmsRad = sqrt(netRotations.map {
+            val angle = rotationAngle(it, mean)
+            angle * angle
         }.average())
         Math.toDegrees(rmsRad).toFloat()
     }
@@ -223,8 +234,7 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun computeConsistencyDeg(clouds: List<ProcessedPointCloud>): Float? {
         val quats = clouds.mapNotNull { cloud ->
-            val r = cloud.predictedRotation
-            if (r != null && r.size >= 9) matrixToQuaternion(r) else null
+            consistencyRotation(cloud)?.let { matrixToQuaternion(it) }
         }
         if (quats.size < 2) return null
 
@@ -234,6 +244,14 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
             a * a
         }.average())
         return Math.toDegrees(rmsRad).toFloat()
+    }
+
+    private fun consistencyRotation(cloud: ProcessedPointCloud): FloatArray? {
+        val predicted = cloud.predictedRotation?.takeIf { it.size >= 9 } ?: return null
+        val input = cloud.inputRotation?.takeIf { it.size >= 9 } ?: return predicted
+        // If x' = x * input and model predicts R' in rotated frame, then
+        // R' = R * input for row-vector convention, so recover R via R' * input^T.
+        return multiply3x3(predicted, transpose3x3(input))
     }
 
     private fun randomRotationMatrix(random: Random = Random.Default): FloatArray {
@@ -281,6 +299,18 @@ class PointCloudViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         return out
+    }
+
+    private fun chordalL2Mean(rotations: List<FloatArray>): FloatArray {
+        val quats = rotations.map { matrixToQuaternion(it) }
+        return quaternionToMatrix(averageQuaternion(quats))
+    }
+
+    private fun rotationAngle(a: FloatArray, b: FloatArray): Double {
+        val relative = multiply3x3(transpose3x3(a), b)
+        val trace = (relative[0] + relative[4] + relative[8]).toDouble()
+        val cosTheta = ((trace - 1.0) / 2.0).coerceIn(-1.0, 1.0)
+        return acos(cosTheta)
     }
 
     private fun quaternionToMatrix(qIn: FloatArray): FloatArray {
